@@ -484,7 +484,7 @@ struct MesgReadDuplicateFieldTests {
         return lookup
     }
 
-    @Test func test_read_whenFieldDefinitionIsDuplicated_throwsDuplicateFieldError() throws {
+    @Test func test_read_whenFieldDefinitionIsDuplicated_keepsFirstDefinition() throws {
         let definitionBytes: [UInt8] = [
             FIT.HDR_TYPE_DEF_BIT, 0x00, Endianness.little.rawValue,
             UInt8(Profile.MesgNum.record), 0x00,
@@ -492,17 +492,21 @@ struct MesgReadDuplicateFieldTests {
             RecordMesg.heartRateFieldNum, UInt8(maxFieldSize), BaseType.UINT8.rawValue,
             RecordMesg.heartRateFieldNum, UInt8(maxFieldSize), BaseType.UINT8.rawValue
         ]
-        let dataBytes = [UInt8](repeating: 0x01, count: maxFieldSize * 2)
+        let dataBytes = [UInt8](repeating: 0x01, count: maxFieldSize) + [UInt8](repeating: 0x02, count: maxFieldSize)
 
         let mesgDefinition = try MesgDefinition(stream: FITSwiftSDK.InputStream(data: Data(definitionBytes)), developerDataLookup: DeveloperDataLookup())
         let mesg = Factory.createMesg(mesgNum: Profile.MesgNum.record)
+        let stream = FITSwiftSDK.InputStream(data: Data(dataBytes))
 
-        #expect(throws: Mesg.MesgError.duplicateField(fieldNum: RecordMesg.heartRateFieldNum)) {
-            try mesg.read(stream: FITSwiftSDK.InputStream(data: Data(dataBytes)), mesgDefinition: mesgDefinition, accumulator: Accumulator())
-        }
+        try mesg.read(stream: stream, mesgDefinition: mesgDefinition, accumulator: Accumulator())
+
+        let field = mesg.getField(fieldNum: RecordMesg.heartRateFieldNum)
+        #expect(field?.numValues == UInt8(maxFieldSize))
+        #expect(field?.toArray() as [UInt8?]? == [UInt8?](repeating: 0x01, count: maxFieldSize))
+        #expect(stream.position == maxFieldSize * 2)
     }
 
-    @Test func test_read_whenAccumulatedFieldDefinitionIsRepeatedPast255Values_throwsDuplicateFieldError() throws {
+    @Test func test_read_whenAccumulatedFieldDefinitionIsRepeatedPast255Values_keepsFirstDefinition() throws {
         let repeats = 130
         var definitionBytes: [UInt8] = [
             FIT.HDR_TYPE_DEF_BIT, 0x00, Endianness.little.rawValue,
@@ -512,18 +516,56 @@ struct MesgReadDuplicateFieldTests {
         var dataBytes: [UInt8] = []
         for index in 0..<repeats {
             definitionBytes += [RecordMesg.distanceFieldNum, 8, BaseType.UINT32.rawValue]
-            dataBytes += [UInt8(index), 0, 0, 0, UInt8(index), 0, 0, 0]
+            dataBytes += [UInt8(index + 1), 0, 0, 0, UInt8(index + 1), 0, 0, 0]
         }
 
         let mesgDefinition = try MesgDefinition(stream: FITSwiftSDK.InputStream(data: Data(definitionBytes)), developerDataLookup: DeveloperDataLookup())
         let mesg = Factory.createMesg(mesgNum: Profile.MesgNum.record)
 
-        #expect(throws: Mesg.MesgError.duplicateField(fieldNum: RecordMesg.distanceFieldNum)) {
-            try mesg.read(stream: FITSwiftSDK.InputStream(data: Data(dataBytes)), mesgDefinition: mesgDefinition, accumulator: Accumulator())
-        }
+        try mesg.read(stream: FITSwiftSDK.InputStream(data: Data(dataBytes)), mesgDefinition: mesgDefinition, accumulator: Accumulator())
+
+        let field = mesg.getField(fieldNum: RecordMesg.distanceFieldNum)
+        #expect(field?.numValues == 2)
+        #expect(field?.getRawValue(index: 0) as? UInt32 == 1)
     }
 
-    @Test func test_read_whenDeveloperFieldDefinitionIsDuplicated_throwsDuplicateDeveloperFieldError() throws {
+    @Test func test_read_whenFirstFieldDefinitionHasNoValidValues_laterDefinitionIsKept() throws {
+        let definitionBytes: [UInt8] = [
+            FIT.HDR_TYPE_DEF_BIT, 0x00, Endianness.little.rawValue,
+            UInt8(Profile.MesgNum.record), 0x00,
+            2,
+            RecordMesg.heartRateFieldNum, 1, BaseType.UINT8.rawValue,
+            RecordMesg.heartRateFieldNum, 1, BaseType.UINT8.rawValue
+        ]
+        let dataBytes: [UInt8] = [0xFF, 0x05]
+        let mesgDefinition = try MesgDefinition(stream: FITSwiftSDK.InputStream(data: Data(definitionBytes)), developerDataLookup: DeveloperDataLookup())
+        let mesg = Factory.createMesg(mesgNum: Profile.MesgNum.record)
+
+        try mesg.read(stream: FITSwiftSDK.InputStream(data: Data(dataBytes)), mesgDefinition: mesgDefinition, accumulator: Accumulator())
+
+        #expect(mesg.getField(fieldNum: RecordMesg.heartRateFieldNum)?.getValue() as? UInt8 == 5)
+    }
+
+    @Test func test_read_whenFileIdDefinitionHasTwoProductNames_firstProductNameIsKept() throws {
+        let definitionBytes: [UInt8] = [
+            FIT.HDR_TYPE_DEF_BIT, 0x00, Endianness.little.rawValue,
+            UInt8(Profile.MesgNum.fileId), 0x00,
+            2,
+            FileIdMesg.productNameFieldNum, 6, BaseType.STRING.rawValue,
+            FileIdMesg.productNameFieldNum, 6, BaseType.STRING.rawValue
+        ]
+        let dataBytes: [UInt8] = Array("test1".utf8) + [0x00] + Array("test2".utf8) + [0x00]
+        let mesgDefinition = try MesgDefinition(stream: FITSwiftSDK.InputStream(data: Data(definitionBytes)), developerDataLookup: DeveloperDataLookup())
+        let mesg = Factory.createMesg(mesgNum: Profile.MesgNum.fileId)
+
+        try mesg.read(stream: FITSwiftSDK.InputStream(data: Data(dataBytes)), mesgDefinition: mesgDefinition, accumulator: Accumulator())
+
+        let productNameField = mesg.getField(fieldNum: FileIdMesg.productNameFieldNum)
+        #expect(productNameField?.numValues == 1)
+        #expect(productNameField?.getStringValue() == "test1")
+    }
+
+    @Test func test_read_whenDeveloperFieldDefinitionIsDuplicated_keepsFirstDefinition() throws {
         let definitionBytes: [UInt8] = [
             FIT.HDR_TYPE_DEF_BIT | FIT.DEV_DATA_MASK, 0x00, Endianness.little.rawValue,
             UInt8(Profile.MesgNum.record), 0x00,
@@ -532,13 +574,18 @@ struct MesgReadDuplicateFieldTests {
             1, UInt8(maxFieldSize), 2,
             1, UInt8(maxFieldSize), 2
         ]
-        let dataBytes = [UInt8](repeating: 0x01, count: maxFieldSize * 2)
+        let dataBytes = [UInt8](repeating: 0x01, count: maxFieldSize) + [UInt8](repeating: 0x02, count: maxFieldSize)
 
         let mesgDefinition = try MesgDefinition(stream: FITSwiftSDK.InputStream(data: Data(definitionBytes)), developerDataLookup: createDeveloperDataLookup())
         let mesg = Factory.createMesg(mesgNum: Profile.MesgNum.record)
+        let stream = FITSwiftSDK.InputStream(data: Data(dataBytes))
 
-        #expect(throws: Mesg.MesgError.duplicateDeveloperField(developerDataIndex: 2, fieldNum: 1)) {
-            try mesg.read(stream: FITSwiftSDK.InputStream(data: Data(dataBytes)), mesgDefinition: mesgDefinition, accumulator: Accumulator())
-        }
+        try mesg.read(stream: stream, mesgDefinition: mesgDefinition, accumulator: Accumulator())
+
+        #expect(mesg.developerFields.count == 1)
+        #expect(mesg.developerFields.first?.numValues == UInt8(maxFieldSize))
+        #expect(mesg.developerFields.first?.getRawValue(index: 0) as? UInt8 == 0x01)
+        #expect(mesg.developerFields.first?.getRawValue(index: maxFieldSize - 1) as? UInt8 == 0x01)
+        #expect(stream.position == maxFieldSize * 2)
     }
 }

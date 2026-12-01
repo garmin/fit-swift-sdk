@@ -362,6 +362,6 @@ final class DecoderTests: XCTestCase {
 
     func test_read_whenAccumulatedFieldValuesExceedUInt8Count_doesNotTrap() {
         let decoder = Decoder(stream: FITSwiftSDK.InputStream(data: fitFileAccumulatedFieldValuesExceedUInt8Count))
-        XCTAssertThrowsError(try decoder.read())
+        XCTAssertNoThrow(try decoder.read())
     }
 }
