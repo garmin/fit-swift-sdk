@@ -589,3 +589,46 @@ struct MesgReadDuplicateFieldTests {
         #expect(stream.position == maxFieldSize * 2)
     }
 }
+
+@Suite
+struct MesgArrayGetterInvalidValueTests {
+    // The whole-array getter should return nil for an invalid value and match the values from the index getter
+    @Test func test_getters_whenBaseTypeArrayContainsInvalidValue_returnNilForInvalidElement() throws {
+        let mesg = DeviceSettingsMesg()
+        try mesg.setTimeOffset(index: 0, value: 10)
+        try mesg.setTimeOffset(index: 1, value: UInt32.max)
+        try mesg.setTimeOffset(index: 2, value: 30)
+
+        let expected: [UInt32?] = [10, nil, 30]
+        let valuesByIndex = expected.indices.map { mesg.getTimeOffset(index: $0) }
+
+        #expect(mesg.getTimeOffset() == expected)
+        #expect(valuesByIndex == expected)
+    }
+
+    @Test func test_getters_whenEnumArrayContainsInvalidValue_returnNilForInvalidElement() throws {
+        let mesg = DeviceSettingsMesg()
+        try mesg.setTimeMode(index: 0, value: .hour12)
+        try mesg.setTimeMode(index: 1, value: .invalid)
+        try mesg.setTimeMode(index: 2, value: .military)
+
+        let expected: [TimeMode?] = [.hour12, nil, .military]
+        let valuesByIndex = expected.indices.map { mesg.getTimeMode(index: $0) }
+
+        #expect(mesg.getTimeMode() == expected)
+        #expect(valuesByIndex == expected)
+    }
+
+    @Test func test_getters_whenUInt16ProfileTypeArrayContainsInvalidValue_returnNilForInvalidElement() throws {
+        let mesg = AviationAttitudeMesg()
+        try mesg.setValidity(index: 0, value: AttitudeValidityValues.pitchValid)
+        try mesg.setValidity(index: 1, value: AttitudeValidityValues.invalid)
+        try mesg.setValidity(index: 2, value: AttitudeValidityValues.rollValid)
+
+        let expected: [AttitudeValidity?] = [AttitudeValidityValues.pitchValid, nil, AttitudeValidityValues.rollValid]
+        let valuesByIndex = expected.indices.map { mesg.getValidity(index: $0) }
+
+        #expect(mesg.getValidity() == expected)
+        #expect(valuesByIndex == expected)
+    }
+}
